@@ -41,6 +41,9 @@ window.Speech = (function () {
 
   // iPhone 需要在用户点击时先“解锁”发音
   function unlock() {
+    if (!unlocked && player) {
+      try { player.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='; const p = player.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+    }
     if (unlocked || !synth) return;
     const u = new SpeechSynthesisUtterance(' ');
     u.volume = 0;
@@ -52,8 +55,44 @@ window.Speech = (function () {
     return text.replace(/\.\.\./g, ',').replace(/…/g, ',');
   }
 
+  // ───────── 预先生成的高音质音频 ─────────
+  const player = typeof Audio !== 'undefined' ? new Audio() : null;
+  let playToken = 0;
+  function audioFile(text, speaker) {
+    const idx = window.AUDIO_INDEX;
+    if (!idx) return null;
+    const role = speaker === 'A' ? 'A' : 'B';
+    return idx[role + '|' + text] || idx[(role === 'A' ? 'B' : 'A') + '|' + text] || idx['W|' + text.toLowerCase()] || null;
+  }
+  function playFile(file, opts) {
+    return new Promise(resolve => {
+      const my = ++playToken;
+      const settings = opts.settings || {};
+      const base = (settings.rate || 0.95) / 0.95;
+      let done = false;
+      const finish = () => { if (!done) { done = true; clearTimeout(timer); resolve(); } };
+      player.onended = finish;
+      player.onerror = () => { done = true; clearTimeout(timer); resolve('error'); };
+      player.src = 'audio/' + file;
+      player.preservesPitch = true;
+      player.playbackRate = Math.max(0.5, opts.slow ? base * 0.72 : base);
+      const timer = setTimeout(finish, 20000);
+      const p = player.play();
+      if (p && p.catch) p.catch(() => { if (my === playToken) { done = true; clearTimeout(timer); resolve('error'); } });
+    });
+  }
+
   // 读一句。返回 Promise，读完时 resolve
-  function say(text, opts = {}) {
+  async function say(text, opts = {}) {
+    const file = player && audioFile(text, opts.speaker);
+    if (file) {
+      if (synth) synth.cancel();
+      const r = await playFile(file, opts);
+      if (r !== 'error') return;
+    }
+    return sayTTS(text, opts);
+  }
+  function sayTTS(text, opts = {}) {
     return new Promise(resolve => {
       if (!synth) return resolve();
       const settings = opts.settings || {};
@@ -74,7 +113,7 @@ window.Speech = (function () {
     });
   }
 
-  function stop() { if (synth) synth.cancel(); }
+  function stop() { if (synth) synth.cancel(); if (player) { playToken++; try { player.pause(); } catch (e) {} } }
 
   // 依次读一段对话
   async function sayLines(lines, opts = {}) {
