@@ -92,48 +92,66 @@
     window.PLAN.slice(0, Math.max(1, dayIndex)).forEach(p => p.s.forEach(s => s !== 'review' && ids.push(s)));
     return uniq(ids);
   }
+  // 日常口语场景（按顺序轮流）
+  const DAILY_ORDER = ['d-keeptalking', 'd-videocall', 'd-neighbor', 'd-teacher', 'd-feelings', 'd-doctor', 'd-parents', 'd-errands', 'd-home'];
+  const dailyList = () => {
+    const all = window.SCENARIOS.filter(s => s.cat === 'daily').map(s => s.id);
+    return DAILY_ORDER.filter(id => all.includes(id)).concat(all.filter(id => !DAILY_ORDER.includes(id)));
+  };
+  const nextDaily = () => { const l = dailyList(); return l.length ? l[(S.dailyIdx || 0) % l.length] : null; };
+  // 旅行结束后（或者旅行计划做完之后）只练日常口语
+  const dailyOnly = () => tripStatus().phase === 'after';
+  function pickIds(pool, n, isSeen) {
+    pool = uniq(pool);
+    return pool.filter(id => !isSeen(id)).concat(shuffle(pool.filter(isSeen))).slice(0, n);
+  }
+  const poolOf = (sids, fn) => { const a = []; sids.forEach(s => a.push(...fn(s))); return a; };
+  const dlgIds = sid => SC[sid].dialogues.map(d => d.id);
+  const seenP = id => !!S.srs[id], seenD = id => !!S.understood[id], never = () => false;
+
   function buildSession(opts = {}) {
     const dayIndex = S.daysDone;
-    let title, sids;
+    let title, sub = '', tS = [], dS = [];
     if (opts.scenario) {
-      sids = [opts.scenario];
+      (SC[opts.scenario].cat === 'daily' ? dS : tS).push(opts.scenario);
       title = '场景练习：' + SC[opts.scenario].title;
+    } else if (dailyOnly() && nextDaily()) {
+      dS = [nextDaily()];
+      title = '日常口语：' + SC[dS[0]].title;
     } else {
       const p = planFor(dayIndex);
       title = p.t;
-      sids = p.s[0] === 'review' ? shuffle(learnedScenarios(dayIndex).filter(s => s !== 'rescue')).slice(0, 3) : p.s.slice();
-      if (!sids.length) sids = ['rescue'];
+      tS = p.s[0] === 'review' ? shuffle(learnedScenarios(dayIndex).filter(s => s !== 'rescue')).slice(0, 3) : p.s.slice();
+      if (!tS.length) tS = ['rescue'];
+      if (nextDaily()) { dS = [nextDaily()]; sub = '日常：' + SC[dS[0]].title; }
     }
-    const isRescueDay = sids.length === 1 && sids[0] === 'rescue';
+    const isRescueDay = tS.length === 1 && tS[0] === 'rescue';
+    const mixed = tS.length && dS.length;
+    const tKeys = poolOf(tS.filter(s => s !== 'rescue'), phraseIds);
+    const rescueP = phraseIds('rescue');
 
-    // ① 热身：救命句 + 今日关键句（优先没学过的）
-    const rescueAll = phraseIds('rescue');
-    const rescuePick = isRescueDay ? rescueAll.slice(0, 8) : shuffle(rescueAll).slice(0, 3);
-    let keyPool = [];
-    sids.filter(s => s !== 'rescue').forEach(s => keyPool.push(...phraseIds(s)));
-    const fresh = keyPool.filter(id => !S.srs[id]);
-    const old = shuffle(keyPool.filter(id => S.srs[id]));
-    const keyPick = (fresh.length >= 5 ? fresh.slice(0, 5) : fresh.concat(old).slice(0, 5));
-    const warm = uniq(rescuePick.concat(keyPick));
-
-    // ② 听力：两段对话（优先没听懂过的）
-    let dpool = [];
-    sids.forEach(s => dpool.push(...SC[s].dialogues.map(d => d.id)));
-    const dl = dpool.filter(id => !S.understood[id]).concat(shuffle(dpool.filter(id => S.understood[id])));
-    const dlg = uniq(dl).slice(0, 2);
-    if (dlg.length < 2) dlg.push(...shuffle(SC.rescue.dialogues.map(d => d.id)).filter(id => !dlg.includes(id)).slice(0, 2 - dlg.length));
-
-    // ③ 快速反应：6 题，混入 1 题救命句
-    let qpool = [];
-    sids.forEach(s => qpool.push(...quickIds(s)));
-    let quick = shuffle(qpool).slice(0, isRescueDay ? 6 : 5);
-    if (!isRescueDay) quick.push(shuffle(quickIds('rescue'))[0]);
-    quick = uniq(quick);
-
-    // ④ 角色扮演
-    const rp = sids[sids.length - 1];
-
-    S.session = { date: today(), day: dayIndex + 1, title, sids, warm, dlg, quick, rp, stage: 0, xp: 0, custom: !!opts.scenario, finished: false };
+    // 每关的数量分配：混合练习时大约 2/3 旅行、1/3 日常
+    let warm, dlg, quick, rp;
+    if (mixed) {
+      warm = (isRescueDay ? rescueP.slice(0, 6) : pickIds(rescueP, 2, seenP).concat(pickIds(tKeys, 3, seenP)))
+        .concat(pickIds(phraseIds(dS[0]), 3, seenP));
+      dlg = pickIds(poolOf(tS, dlgIds), 1, seenD).concat(pickIds(dlgIds(dS[0]), 1, seenD));
+      quick = shuffle(poolOf(tS, quickIds)).slice(0, 3).concat(isRescueDay ? [] : shuffle(quickIds('rescue')).slice(0, 1), shuffle(quickIds(dS[0])).slice(0, 2));
+      rp = dayIndex % 3 === 2 ? dS[0] : tS[tS.length - 1];
+    } else {
+      const S1 = tS.length ? tS : dS;
+      const keys = poolOf(S1.filter(s => s !== 'rescue'), phraseIds);
+      warm = isRescueDay ? rescueP.slice(0, 8) : pickIds(rescueP, 2, seenP).concat(pickIds(keys, 6, seenP));
+      dlg = pickIds(poolOf(S1, dlgIds), 2, seenD);
+      if (dlg.length < 2) dlg = dlg.concat(pickIds(dlgIds('rescue'), 2 - dlg.length, never));
+      quick = shuffle(poolOf(S1, quickIds)).slice(0, 5).concat(isRescueDay ? [] : shuffle(quickIds('rescue')).slice(0, 1));
+      rp = S1[S1.length - 1];
+    }
+    S.session = {
+      date: today(), day: dayIndex + 1, title, sub, sids: tS.concat(dS), daily: dS[0] || null,
+      warm: uniq(warm), dlg: uniq(dlg), quick: uniq(quick), rp,
+      stage: 0, xp: 0, custom: !!opts.scenario, dailyMode: !opts.scenario && !tS.length, finished: false,
+    };
     save();
   }
 
@@ -184,6 +202,80 @@
     <button class="btn-icon" data-act="saySlow" data-text="${esc(fill(text))}" data-sp="${speaker}" aria-label="慢速">🐢</button>`;
   const micAvailable = () => Speech.canListen && !S.settings.noMic;
 
+
+  // ───────── 点字查意思 ─────────
+  // 把英文句子拆成可以点击的单词；kws = 要标黄的关键词
+  function wordify(text, kws) {
+    text = fill(text);
+    let marks = null;
+    if (kws && kws.length) {
+      marks = new Array(text.length).fill(false);
+      const low = text.toLowerCase();
+      kws.forEach(k => { const kl = fill(k).toLowerCase(); let i = low.indexOf(kl); while (i >= 0 && kl) { for (let j = i; j < i + kl.length; j++) marks[j] = true; i = low.indexOf(kl, i + kl.length); } });
+    }
+    const re = /[A-Za-z0-9][A-Za-z0-9'’-]*[A-Za-z0-9]|[A-Za-z0-9]/g;
+    let out = '', last = 0, inMark = false, m;
+    const put = (str, at, isWord) => {
+      const mk = marks ? marks[at] : false;
+      if (mk && !inMark) { out += '<mark>'; inMark = true; }
+      if (!mk && inMark) { out += '</mark>'; inMark = false; }
+      out += isWord && /[A-Za-z]/.test(str) ? `<span class="w" data-act="word" data-arg="${esc(str)}">${esc(str)}</span>` : esc(str);
+    };
+    while ((m = re.exec(text))) {
+      if (m.index > last) put(text.slice(last, m.index), last, false);
+      put(m[0], m.index, true);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) put(text.slice(last), last, false);
+    if (inMark) out += '</mark>';
+    return out;
+  }
+  // 查词：先查原词，再试去掉 -s / -ed / -ing 等词尾
+  function lookup(word) {
+    const G = window.GLOSSARY || {};
+    let w = word.toLowerCase().replace(/’/g, "'");
+    const tries = [w, w.replace(/'s$/, ''), w.replace(/s'$/, 's')];
+    const base = w.replace(/'s$/, '');
+    if (/ies$/.test(base)) tries.push(base.slice(0, -3) + 'y');
+    if (/es$/.test(base)) tries.push(base.slice(0, -2));
+    if (/s$/.test(base)) tries.push(base.slice(0, -1));
+    if (/ied$/.test(base)) tries.push(base.slice(0, -3) + 'y');
+    if (/ed$/.test(base)) { const b = base.slice(0, -2); tries.push(b, b + 'e', b.slice(0, -1)); }
+    if (/ing$/.test(base)) { const b = base.slice(0, -3); tries.push(b, b + 'e', b.slice(0, -1)); }
+    if (/ly$/.test(base)) tries.push(base.slice(0, -2));
+    if (/er$/.test(base)) tries.push(base.slice(0, -2), base.slice(0, -1));
+    if (/est$/.test(base)) tries.push(base.slice(0, -3), base.slice(0, -2));
+    for (const t of tries) if (G[t]) return { key: t, zh: G[t] };
+    return null;
+  }
+  function openWord(word) {
+    closeWord();
+    const hit = lookup(word);
+    const key = hit ? hit.key : word.toLowerCase();
+    const saved = !!(S.words && S.words[key]);
+    const el = document.createElement('div');
+    el.className = 'sheet-bg';
+    el.dataset.act = 'closeWord';
+    el.innerHTML = `
+      <div class="sheet" data-act="noop">
+        <div class="sheet-word">${esc(word)}${hit && hit.key !== word.toLowerCase() ? `<span class="base">（原形 ${esc(hit.key)}）</span>` : ''}</div>
+        <div class="row">
+          <button class="btn-icon" data-act="say" data-text="${esc(key)}" data-sp="B">🔊</button>
+          <button class="btn-icon" data-act="saySlow" data-text="${esc(key)}" data-sp="B">🐢</button>
+        </div>
+        <div class="sheet-zh">${hit ? esc(hit.zh) : '这个词暂时没有收录解释。'}</div>
+        <div class="row">
+          <button class="btn-${saved ? 'secondary' : 'primary'}" data-act="saveWord" data-arg="${esc(key)}">${saved ? '✓ 已在生词本' : '⭐ 加入生词本'}</button>
+          <a class="btn-secondary" href="https://dictionary.cambridge.org/dictionary/english-chinese-simplified/${encodeURIComponent(key)}" target="_blank" rel="noopener">查更多 ↗</a>
+        </div>
+        <button class="btn-link" data-act="closeWord">关闭</button>
+      </div>`;
+    document.body.appendChild(el);
+    Speech.unlock();
+    Speech.say(key, { settings: S.settings, speaker: 'B' });
+  }
+  function closeWord() { document.querySelectorAll('.sheet-bg').forEach(e => e.remove()); }
+
   // ───────── 界面状态 ─────────
   let view = S.setup ? 'home' : 'onboard';
   let viewArg = null;
@@ -211,6 +303,7 @@
       case 'rescueCard': html = vRescueCard(); break;
       case 'progress': html = vProgress(); break;
       case 'settings': html = vSettings(); break;
+      case 'words': html = vWords(); break;
     }
     const showNav = !['onboard', 'session', 'rescueCard'].includes(view);
     app.innerHTML = `<main class="${showNav ? 'with-nav' : ''}">${html}</main>${showNav ? vNav() : ''}`;
@@ -219,7 +312,7 @@
   function go(v, arg) { if (v !== 'session') Speech.stopLines(); view = v; viewArg = arg; render(); window.scrollTo(0, 0); }
 
   function vNav() {
-    const tab = (v, icon, label) => `<button class="${view === v || (v === 'library' && view === 'scenario') ? 'on' : ''}" data-act="go" data-arg="${v}"><span>${icon}</span>${label}</button>`;
+    const tab = (v, icon, label) => `<button class="${view === v || (v === 'library' && view === 'scenario') || (v === 'progress' && ['words', 'settings'].includes(view)) ? 'on' : ''}" data-act="go" data-arg="${v}"><span>${icon}</span>${label}</button>`;
     return `<nav class="tabbar">${tab('home', '🏠', '今日')}${tab('library', '📚', '场景')}${tab('travel', '✈️', '旅行')}${tab('progress', '📈', '进步')}</nav>`;
   }
 
@@ -262,6 +355,7 @@
         <div class="card today">
           <div class="tag">第 ${sess.day} 天 ${sess.custom ? '· 场景练习' : ''}</div>
           <h2>${esc(sess.title)}</h2>
+          ${sess.sub ? `<p class="sub-daily">＋ ${esc(sess.sub)}</p>` : ''}
           <p class="muted">已完成 ${sess.stage} / 5 关</p>
           <button class="btn-primary big" data-act="startSession">继续第 ${sess.stage + 1} 关 →</button>
         </div>`;
@@ -270,16 +364,19 @@
         <div class="card today done">
           <div class="big-emoji">🎉</div>
           <h2>今天的训练完成了！</h2>
-          <p class="muted">明天会解锁：${esc(p.t)}</p>
+          <p class="muted">明天会解锁：${esc(dailyOnly() && nextDaily() ? '日常口语：' + SC[nextDaily()].title : p.t)}</p>
           <button class="btn-secondary" data-act="newSession">还有时间？提前练下一天</button>
         </div>`;
     } else {
-      const icons = p.s[0] === 'review' ? '🔁' : p.s.map(s => SC[s].icon).join(' ');
+      const nd = nextDaily();
+      const dOnly = dailyOnly() && nd;
+      const icons = dOnly ? SC[nd].icon : (p.s[0] === 'review' ? '🔁' : p.s.map(s => SC[s].icon).join(' ')) + (nd ? ' ＋ ' + SC[nd].icon : '');
       main = `
         <div class="card today">
-          <div class="tag">第 ${dayIdx + 1} 天 / 30</div>
+          <div class="tag">${dOnly ? `日常口语 · 第 ${(S.dailyIdx || 0) + 1} 课` : `第 ${dayIdx + 1} 天 / 30`}</div>
           <div class="scn-icons">${icons}</div>
-          <h2>${esc(p.t)}</h2>
+          <h2>${esc(dOnly ? SC[nd].title : p.t)}</h2>
+          ${!dOnly && nd ? `<p class="sub-daily">＋ 日常：${esc(SC[nd].title)}</p>` : ''}
           <p class="muted">约 30 分钟 · 5 关</p>
           <button class="btn-primary big" data-act="newSession">开始今日训练 →</button>
         </div>`;
@@ -368,7 +465,7 @@
       else { msg = '说出来就是进步！对照一下参考说法，再试一次？'; cls = 'ok'; }
     }
     const heard = R.heard ? `<div class="heard">手机听到：“${esc(R.heard)}”</div>` : '';
-    const models = targets.map(t => `<div class="model"><span>${esc(fill(t))}</span>${playBtns(t, 'B')}</div>`).join('');
+    const models = targets.map(t => `<div class="model"><span>${wordify(t)}</span>${playBtns(t, 'B')}</div>`).join('');
     return `
       <div class="feedback ${cls}">
         <div class="msg">${msg}</div>
@@ -391,7 +488,7 @@
     return `
       <div class="counter">${R.idx + 1} / ${s.warm.length} ${isRescue ? '<span class="pill">救命句</span>' : '<span class="pill blue">今日关键句</span>'}</div>
       <div class="card phrase">
-        <div class="en">${esc(fill(p.en))}</div>
+        <div class="en">${wordify(p.en)}</div>
         <div class="zh">${esc(fill(p.zh))}</div>
         ${p.note ? `<div class="note">💡 ${esc(fill(p.note))}</div>` : ''}
         <div class="row center">${playBtns(p.en, 'B')}</div>
@@ -432,18 +529,17 @@
         </div>`;
     }
     // 已答：显示文字稿
-    const kwRe = new RegExp('(' + d.keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
     const lines = d.lines.map((l, i) => `
       <div class="line ${l.s === 'B' ? 'me' : ''} ${R.playing === i ? 'playing' : ''}" data-act="toggleZh" data-arg="${i}">
         <div class="who">${l.s === 'B' ? '游客' : '对方'}</div>
-        <div class="en">${esc(fill(l.en)).replace(kwRe, '<mark>$1</mark>')}</div>
+        <div class="en">${wordify(l.en, d.keywords)}</div>
         ${R.zhShown && R.zhShown[i] ? `<div class="zh">${esc(fill(l.zh))}</div>` : ''}
       </div>`).join('');
     return `${head}
       <div class="result-banner ${R.firstTry ? 'good' : 'ok'}">${R.firstTry ? '答对了！一次就听懂 🎉' : '找到答案了 👍'}</div>
       ${controls}
       <div class="card transcript">
-        <p class="small muted">点击句子可以看中文意思。<mark>黄色</mark>是关键词。</p>
+        <p class="small muted">点句子的空白处看中文；点单词查意思。<mark>黄色</mark>是关键词。</p>
         ${lines}
       </div>
       <div class="card notes">
@@ -454,14 +550,17 @@
       <button class="btn-primary next" data-act="next">下一段 →</button>`;
   }
   function vListenExtra() {
-    const sids = S.session.sids;
-    const sc = SC[sids[0]];
+    const scs = uniq(S.session.sids).map(id => SC[id]).filter(sc => sc.listen).slice(-2);
     return `
       <div class="card">
         <h3>🎬 加练：真人听力（选做）</h3>
         <p>手机朗读的声音比较标准。真人说话更快、更随意，所以每天听几分钟真人说话很重要。</p>
-        <p><b>留意：</b>${esc(sc.listen.tip)}</p>
-        <a class="btn-secondary block" href="${ytLink(sc.listen.q)}" target="_blank" rel="noopener">打开 YouTube 找相关视频 ↗</a>
+        ${scs.map(sc => `
+          <div class="listen-item">
+            <b>${sc.icon} ${esc(sc.title)}</b>
+            <p class="small">留意：${esc(sc.listen.tip)}</p>
+            <a class="btn-secondary block" href="${ytLink(sc.listen.q)}" target="_blank" rel="noopener">打开 YouTube 找相关视频 ↗</a>
+          </div>`).join('')}
         <p class="small muted">挑一个 5 分钟左右的视频。听不懂没关系，试着听出你学过的句子。可以打开英文字幕。</p>
       </div>
       <button class="btn-primary next" data-act="next">完成这一关 ✓</button>`;
@@ -484,7 +583,7 @@
     return `${head}
       <div class="card bubble-them">
         <div class="who">对方说：</div>
-        ${showText ? `<div class="en">${esc(fill(item.q))}</div><div class="zh">${esc(fill(item.qzh))}</div>` : '<div class="hidden-text">（先只用耳朵听）</div>'}
+        ${showText ? `<div class="en">${wordify(item.q)}</div><div class="zh">${esc(fill(item.qzh))}</div>` : '<div class="hidden-text">（先只用耳朵听）</div>'}
         <div class="row">
           <button class="btn-icon" data-act="ask" aria-label="再听">🔊</button>
           <button class="btn-icon" data-act="askSlow" aria-label="慢速">🐢</button>
@@ -509,7 +608,7 @@
         chat += `
           <div class="chat them">
             <div class="bubble" data-act="reveal" data-arg="${i}">
-              ${shown ? `<div class="en">${esc(fill(st.en))}</div><div class="zh">${esc(fill(st.zh))}</div>` : '<div class="hidden-text">🔊 点这里看文字</div>'}
+              ${shown ? `<div class="en">${wordify(st.en)}</div><div class="zh">${esc(fill(st.zh))}</div>` : '<div class="hidden-text">🔊 点这里看文字</div>'}
             </div>
             <button class="btn-icon sm" data-act="say" data-text="${esc(fill(st.en))}" data-sp="A">🔊</button>
             <button class="btn-icon sm" data-act="saySlow" data-text="${esc(fill(st.en))}" data-sp="A">🐢</button>
@@ -562,7 +661,7 @@
       <div class="card phrase">
         <div class="small muted">用英语怎么说？</div>
         <div class="zh big">${esc(fill(p.zh))}</div>
-        ${R.attempted ? '' : R.peek ? `<div class="en">${esc(fill(p.en))}</div><div class="row center">${playBtns(p.en, 'B')}</div>` : `<button class="btn-link" data-act="peek">想不起来？看答案</button>`}
+        ${R.attempted ? '' : R.peek ? `<div class="en">${wordify(p.en)}</div><div class="row center">${playBtns(p.en, 'B')}</div>` : `<button class="btn-link" data-act="peek">想不起来？看答案</button>`}
       </div>
       ${vMic([p.en], '🎤 用英语说出来')}
       ${R.attempted || R.peek ? `
@@ -602,17 +701,20 @@
 
   // ───────── 场景库 ─────────
   function vLibrary() {
-    return `
-      <header class="top"><h1>📚 场景库</h1><p>随时可以挑一个场景单独练习</p></header>
-      <div class="grid">
-        ${window.SCENARIOS.map(s => `
+    const card = s => `
           <button class="scn" data-act="go" data-arg="scenario:${s.id}">
             <div class="ic">${s.icon}</div>
             <div class="t">${esc(s.title)}</div>
             <div class="s">${esc(s.sub)}</div>
             <div class="p">${s.phrases.filter((_, i) => S.srs[`${s.id}:${i}`]).length} / ${s.phrases.length} 句</div>
-          </button>`).join('')}
-      </div>`;
+          </button>`;
+    const daily = window.SCENARIOS.filter(s => s.cat === 'daily');
+    const travel = window.SCENARIOS.filter(s => s.cat !== 'daily');
+    return `
+      <header class="top"><h1>📚 场景库</h1><p>随时可以挑一个场景单独练习</p></header>
+      ${daily.length ? `<h3 class="sec">🏠 日常口语</h3><div class="grid">${daily.map(card).join('')}</div>` : ''}
+      <h3 class="sec">🍁 加拿大旅行</h3>
+      <div class="grid">${travel.map(card).join('')}</div>`;
   }
   function vScenario(sid) {
     const s = SC[sid];
@@ -627,7 +729,7 @@
         <h3>关键句</h3>
         ${s.phrases.map(p => `
           <div class="pl">
-            <div class="txt"><div class="en">${esc(fill(p.en))}</div><div class="zh">${esc(fill(p.zh))}</div>${p.note ? `<div class="note">💡 ${esc(fill(p.note))}</div>` : ''}</div>
+            <div class="txt"><div class="en">${wordify(p.en)}</div><div class="zh">${esc(fill(p.zh))}</div>${p.note ? `<div class="note">💡 ${esc(fill(p.note))}</div>` : ''}</div>
             <div class="btns">${playBtns(p.en, 'B')}</div>
           </div>`).join('')}
       </div>
@@ -636,7 +738,7 @@
           <h3>🎧 ${esc(d.title)} ${S.understood[d.id] ? '✅' : ''}</h3>
           <div class="row"><button class="btn-secondary" data-act="playLines" data-arg="${d.id}" data-slow="1">🐢 慢速</button><button class="btn-secondary" data-act="playLines" data-arg="${d.id}">🔊 正常</button></div>
           <details><summary>看文字</summary>
-            ${d.lines.map(l => `<div class="line ${l.s === 'B' ? 'me' : ''}"><div class="en">${esc(fill(l.en))}</div><div class="zh">${esc(fill(l.zh))}</div></div>`).join('')}
+            ${d.lines.map(l => `<div class="line ${l.s === 'B' ? 'me' : ''}"><div class="en">${wordify(l.en)}</div><div class="zh">${esc(fill(l.zh))}</div></div>`).join('')}
             <ul class="small">${d.notes.map(n => `<li>${esc(fill(n))}</li>`).join('')}</ul>
           </details>
         </div>`).join('')}
@@ -708,7 +810,7 @@
       <p class="center muted small">点 🔊 可以直接播放给对方听</p>
       ${s.phrases.map(p => `
         <div class="card rescue">
-          <div class="en">${esc(fill(p.en))}</div>
+          <div class="en">${wordify(p.en)}</div>
           <div class="zh">${esc(fill(p.zh))}</div>
           <div class="row">${playBtns(p.en, 'B')}</div>
         </div>`).join('')}`;
@@ -742,7 +844,24 @@
         <h3>30 日冲刺计划</h3>
         <ol class="plan">${window.PLAN.map((p, i) => `<li class="${i < S.daysDone ? 'ok' : i === S.daysDone ? 'now' : ''}">${i < S.daysDone ? '✅' : i === S.daysDone ? '👉' : '⬜'} 第 ${i + 1} 天 · ${esc(p.t)}</li>`).join('')}</ol>
       </div>
+      <button class="btn-secondary block" data-act="go" data-arg="words">📒 生词本（${Object.keys(S.words || {}).length} 个）</button>
       <button class="btn-secondary block" data-act="go" data-arg="settings">⚙️ 设置（名字、声音、语速）</button>`;
+  }
+
+  // ───────── 生词本 ─────────
+  function vWords() {
+    const ws = Object.entries(S.words || {}).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''));
+    return `
+      <header class="top"><button class="btn-back" data-act="go" data-arg="progress">‹ 返回</button><h1>📒 生词本</h1>
+      <p>练习时点任何英文单词，都可以查意思、加入这里。</p></header>
+      <div class="card">
+        ${ws.length ? ws.map(([w, v]) => `
+          <div class="pl">
+            <div class="txt"><div class="en">${esc(w)}</div><div class="zh">${esc(v.zh || (lookup(w) || {}).zh || '')}</div></div>
+            <div class="btns"><button class="btn-icon" data-act="say" data-text="${esc(w)}" data-sp="B">🔊</button></div>
+            <button class="btn-link danger" data-act="delWord" data-arg="${esc(w)}">删除</button>
+          </div>`).join('') : '<p class="muted">还没有生词。练习时点一下不认识的单词试试！</p>'}
+      </div>`;
   }
 
   // ───────── 设置 ─────────
@@ -813,7 +932,8 @@
     const t = today();
     S.dates[t] = S.dates[t] || { xp: 0, done: false };
     S.dates[t].done = true;
-    if (!s.custom) S.daysDone++;
+    if (!s.custom && !s.dailyMode) S.daysDone++;
+    if (!s.custom && s.daily) S.dailyIdx = (S.dailyIdx || 0) + 1;
     save();
     setTimeout(confetti, 200);
   }
@@ -986,6 +1106,18 @@
       if (arg === '1') addXP(3);
       nextItem();
     },
+
+    // 查词、生词本
+    word(arg) { openWord(arg); },
+    closeWord() { closeWord(); },
+    noop() {},
+    saveWord(arg) {
+      S.words = S.words || {};
+      if (S.words[arg]) delete S.words[arg];
+      else { const h = lookup(arg); S.words[arg] = { zh: h ? h.zh : '', date: today() }; ding(true); }
+      save(); openWord(arg);
+    },
+    delWord(arg) { if (S.words) { delete S.words[arg]; save(); render(); } },
 
     // 旅行
     addJournal() {

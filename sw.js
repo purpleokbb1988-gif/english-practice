@@ -1,6 +1,6 @@
 // 离线缓存：旅行时没有网络也能打开
-const CACHE = 'kaikou-v1';
-const FILES = ['./', 'index.html', 'css/style.css', 'js/content.js', 'js/speech.js', 'js/app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const CACHE = 'kaikou-v2';
+const FILES = ['./', 'index.html', 'css/style.css', 'js/content.js', 'js/daily-talk.js', 'js/daily-life.js', 'js/daily-home.js', 'js/glossary.js', 'js/speech.js', 'js/app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

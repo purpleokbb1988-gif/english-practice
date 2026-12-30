@@ -237,3 +237,19 @@ details summary { cursor: pointer; color: var(--blue); padding: 6px 0; }
 .confetti { position: fixed; inset: 0; pointer-events: none; z-index: 60; overflow: hidden; }
 .confetti span { position: absolute; top: -40px; animation: fall 2.8s ease-in forwards; }
 @keyframes fall { to { transform: translateY(110vh) rotate(360deg); } }
+
+/* 日常口语 */
+.sec { margin: 20px 2px 0; }
+.sub-daily { color: var(--blue); font-weight: 600; margin: 2px 0; }
+.listen-item { border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 10px; }
+
+/* 点字查意思 */
+.w { cursor: pointer; border-radius: 4px; }
+.w:active { background: #ffe2cf; }
+.sheet-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); z-index: 80; display: flex; align-items: flex-end; justify-content: center; }
+.sheet { background: #fff; width: 100%; max-width: 560px; border-radius: 22px 22px 0 0; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); animation: up .2s ease-out; }
+@keyframes up { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+.sheet-word { font-size: 30px; font-weight: 800; }
+.sheet-word .base { font-size: 15px; color: var(--muted); font-weight: 400; margin-left: 8px; }
+.sheet-zh { font-size: 19px; margin: 10px 0 6px; line-height: 1.6; }
+.sheet .btn-link { width: 100%; text-align: center; margin-top: 6px; }
